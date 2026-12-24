@@ -35,8 +35,8 @@ import Control.Monad.Log  ( BatchingOptions( BatchingOptions, blockWhenFull
 
 -- monaderror-io -----------------------
 
-import MonadError           ( ж )
-import MonadError.IO.Error  ( IOError )
+import MonadError             ( ж )
+import MonadError.IO.IOError  ( IOError )
 
 -- monadio-plus ------------------------
 

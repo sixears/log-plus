@@ -14,7 +14,7 @@ import Test.Tasty.Runners   ( defaultMainWithIngredients )
 --                     local imports                      --
 ------------------------------------------------------------
 
-import T.Log  ( tests )
+import T.LogPlus  ( tests )
 
 --------------------------------------------------------------------------------
 

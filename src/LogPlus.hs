@@ -14,14 +14,12 @@ module LogPlus
   , logToStderr, logToStderr'
   , logFilter, mapLog, mapLogE
   , logToTTY, logToTTYPlain
-
-  , HasCompressorMay( compressorMay )
-
-  , compressPzstd
   )
 where
 
 import Base1T  hiding  ( toList )
+
+import Debug.Trace  ( trace, traceShow )
 
 -- base --------------------------------
 
@@ -30,7 +28,7 @@ import qualified  Data.Foldable  as  Foldable
 import Control.Concurrent.MVar  ( MVar, tryReadMVar, newEmptyMVar, newMVar
                                 , readMVar, swapMVar )
 import Data.List.NonEmpty       ( nonEmpty )
-import Data.Maybe               ( catMaybes )
+import Data.Maybe               ( catMaybes, isNothing )
 import GHC.Exts                 ( IsList( toList ) )
 import System.IO                ( Handle, hFlush, hIsTerminalDevice, stderr )
 
@@ -50,7 +48,9 @@ import Control.Monad.Catch  ( MonadMask )
 
 -- logging-effect ----------------------
 
-import Control.Monad.Log  ( BatchingOptions, Handler, LoggingT
+import Control.Monad.Log  ( BatchingOptions( BatchingOptions, blockWhenFull
+                                           , flushMaxDelay, flushMaxQueueSize )
+                          , Handler, LoggingT
                           , Severity( Critical, Emergency, Error, Alert, Warning
                                     , Notice, Informational, Debug )
                           , logMessage, runLoggingT, withBatchedHandler
@@ -95,8 +95,6 @@ import Data.Time.Clock  ( getCurrentTime )
 ------------------------------------------------------------
 
 import LogPlus.CallStackOption    ( CallStackOption, stdRenderers)
-import LogPlus.Compressor         ( HasCompressorMay( compressorMay )
-                                  , compressPzstd )
 import LogPlus.CompressorThread   ( HasCompressorThreadMay(compressorThreadMay))
 import LogPlus.BatchingOptions    ( fileBatchingOptions, ttyBatchingOptions )
 import LogPlus.Log                ( Log, WithLog, WithLogIO, WithLogIOL
@@ -375,21 +373,21 @@ flusher ∷ ∀ σ ρ ψ μ . (MonadIO μ, Foldable ψ) =>
         → PageWidth
         → ψ (Doc ρ)                -- ^ messages to log
         → μ ()
-flusher hgen stvar renderT logit pw messages = do
+flusher hgen stvar renderT logit pw messages = traceShow "flusher" $ do
   let layout ∷ Foldable ψ => ψ (Doc π) → SimpleDocStream π
       layout ms = layoutPretty (LayoutOptions pw)
                                (vsep (Foldable.toList ms) ⊕ line')
       sds = layout messages
       t   = renderT sds
-  st ← liftIO$ tryReadMVar stvar
-  (h,st') ← hgen st t
-  _ ← liftIO $ swapMVar stvar st'
-  logit h t
+  st ← traceShow "flusher: tryReadMVar" $ liftIO $ tryReadMVar stvar
+  (h,st') ← traceShow ("flusher: is st empty?", isNothing st) $ hgen st t
+  _ ← traceShow "flusher: swapMVar" $ liftIO $ swapMVar stvar st'
+  traceShow "flusher: return" $ logit h t
 
 ----------------------------------------
 
-{-| Write to an FD with given options, using `withBatchedHandler`. Each log entry
-    is vertically separated. -}
+{-| Write to an FD with given options, using `withBatchedHandler`. Each log
+    entry is vertically separated. -}
 withFDHandler ∷ ∀ α σ ρ μ . (MonadIO μ, MonadMask μ) =>
                -- | generate a handle from maybe-state, input docstream/text
                (𝕄 σ → SimpleDocStream ρ → 𝕋 → IO (Handle,σ))
@@ -403,20 +401,25 @@ withFDHandler ∷ ∀ α σ ρ μ . (MonadIO μ, MonadMask μ) =>
                --   does the IO)
              → μ (α,σ)
 
-withFDHandler hgen renderT logit pw bopts st handler = do
+withFDHandler hgen renderT logit pw bopts st handler = traceShow "withFDHandler" $ do
   -- even though this looks like it should happen every time through the loop;
   -- tracing it, it clearly doesn't.  I don't know why, I guess it's something
   -- to do with the construction of monadlog: but I don't seem to need to worry
   -- about the cost of creating new mvars
+  traceShow "withFDHandler: newMVar" $ return ()
   stvar ∷ MVar σ ← liftIO $ maybe newEmptyMVar newMVar st
+  -- XXX stvar ∷ MVar σ ← liftIO $ newMVar st
+  traceShow "withFDHandler: got mvar" $ return ()
   let layout ∷ Foldable ψ => ψ (Doc π) → SimpleDocStream π
       layout ms = layoutPretty (LayoutOptions pw)
                                (vsep (Foldable.toList ms) ⊕ line')
-      -- flush ∷ Foldable ψ => ψ (Doc ρ) → IO ()
-      flush ms = flusher (\ ṡ t → hgen ṡ (layout ms) t) stvar renderT logit pw ms
+
+      flush ∷ Foldable ψ => ψ (Doc ρ) → IO ()
+      flush ms = traceShow "withFDHandler: flush" $ flusher (\ ṡ t → hgen ṡ (layout ms) t) stvar renderT logit pw ms
   a ← withBatchedHandler bopts flush handler
+  traceShow "withFDHandler: readMVar" $ return ()
   st' ← liftIO $ readMVar stvar
-  return (a,st')
+  traceShow "withFDHandler: return" $ return (a,st')
 
 ----------------------------------------
 
@@ -424,22 +427,23 @@ withFDHandler hgen renderT logit pw bopts st handler = do
     Each log entry has a newline appended. -}
 withSimpleHandler ∷ ∀ ω α ρ μ .
                     MonadIO μ =>
-                    (SimpleDocStream ρ → 𝕋)
-                  → PageWidth
-                  → Handle
-                  → (Handle → 𝕋 → IO ())
-                  → (LogEntry ω → 𝕄 (Doc ρ))
+                    (SimpleDocStream ρ → 𝕋)  -- ^ renderT
+                  → PageWidth                -- ^ pw
+                  → Handle                   -- ^ fd
+                  → (Handle → 𝕋 → IO ())     -- ^ hWrite
+                  → (LogEntry ω → 𝕄 (Doc ρ)) -- ^ entryToDoc
                   → LoggingT (Log ω) μ α
                   → μ α
-withSimpleHandler renderT pw fd hWrite entryToDoc =
+withSimpleHandler renderT pw fd hWrite entryToDoc = traceShow "withSimpleHandler" $
   let hPutNewline h = hPutStrLn h ""
       layout = layoutPretty (LayoutOptions pw)
-      renderEntry e = let go d = do let sds ∷ SimpleDocStream ρ
+      renderEntry e = traceShow "renderEntry" $
+                      let go d = do let sds ∷ SimpleDocStream ρ
                                         sds = layout d
                                     hWrite fd (renderT sds)
                                     hPutNewline fd
                       in  whenJust go (entryToDoc e)
-      renderEach l = do liftIO $ forM_ (toList l) renderEntry
+      renderEach l = liftIO $ traceShow "renderEach" $ forM_ (toList l) renderEntry
 
    in (flip runLoggingT) (renderEach)
 
@@ -459,21 +463,37 @@ logToHandles' ∷ ∀ α σ ρ ω μ  . (MonadIO μ, MonadMask μ) =>
               → LoggingT (Log ω) μ α
               → μ (α,σ)
 
-logToHandles' st hgen renderT renderEntry mbopts width io = do
-  let renderIO ∷ Handle → 𝕋 → IO ()
-      renderIO h t = hPutStr h t ⪼ hFlush h
-  (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
+logToHandles' st hgen renderT renderEntry mbopts width io = traceShow "logToHandles'" $ do
+  let renderIO ∷ MonadIO μ' => Handle → 𝕋 → μ' ()
+      renderIO h t = liftIO $ hPutStr h t ⪼ hFlush h
+  -- XXX (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
 
   (a,ṣṭ) ← case mbopts of
-    𝓝       → (,ṡṫ) ⊳ withSimpleHandler renderT width fh renderIO renderEntry io
-    𝓙 bopts →
+    𝓝       → do
       let renderDoc ∷ Log ω → 𝕄 (Doc ρ)
           renderDoc =
             vsep ∘ toList ⩺ nonEmpty ∘ catMaybes ∘ fmap renderEntry ∘ otoList
 
-          handler ∷ (Doc ρ → μ ()) → μ α
+          handler ∷ Handler μ (Doc ρ) → μ α
           handler h  = runLoggingT io (whenJust h ∘ renderDoc)
-      in  withFDHandler hgen renderT renderIO width bopts (𝓙 ṡṫ) handler
+          bopts = BatchingOptions { flushMaxDelay = 1
+                                  , flushMaxQueueSize = 1
+                                  , blockWhenFull = 𝓣
+                                  }
+      -- XXX (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
+      -- XXX (,ṡṫ) ⊳ withSimpleHandler renderT width fh renderIO renderEntry io
+      -- XXX withFDHandler hgen renderT renderIO width bopts (𝓙 ṡṫ) handler
+      withFDHandler hgen renderT renderIO width bopts st handler
+    𝓙 bopts → do
+      let renderDoc ∷ Log ω → 𝕄 (Doc ρ)
+          renderDoc =
+            vsep ∘ toList ⩺ nonEmpty ∘ catMaybes ∘ fmap renderEntry ∘ otoList
+
+          handler ∷ Handler μ (Doc ρ) → μ α
+          handler h  = runLoggingT io (whenJust h ∘ renderDoc)
+      -- XXX note that fh is unused!  maybe ṡṫ is uninteresting?
+      (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
+      withFDHandler hgen renderT renderIO width bopts (𝓙 ṡṫ) handler
   return (a,ṣṭ)
 
 ----------------------------------------
@@ -612,7 +632,10 @@ logToFile cso trx =
 
 ----------------------------------------
 
--- XXX change this to use a classic state monad?
+-- I did try building this using a State monad (from Control.Monad.State),
+-- but underneath all this, Control.Monad.Log's withBatchedHandler requires an
+-- IO flusher rather than (say) MonadIO μ; which screws up the typing.  I even
+-- tried with AI.
 {-| run `io`, logging to rotating files -}
 logToFiles' ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ) =>
               𝕄 σ
@@ -623,9 +646,9 @@ logToFiles' ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ, HasCompressorThread
               -- ^ rt (rotator)
             → LoggingT (Log ω) μ α                                   -- ^ io
             → μ (α,σ)
-logToFiles' st opts ls trx rt io = do
+logToFiles' st batching_opts ls trx rt io = do
  let lro  = logRenderOpts' ls Unbounded
- (r,ṡṫ) ← logToHandlesNoAdornments' st rt opts lro trx io
+ (r,ṡṫ) ← logToHandlesNoAdornments' st rt batching_opts lro trx io
  -- if there's any compressors running, wait for them
  case ṡṫ ⊣ compressorThreadMay of
    𝓝    → return ()

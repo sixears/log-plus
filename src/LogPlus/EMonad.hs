@@ -32,7 +32,7 @@ import Control.Monad.Log  ( PureLoggingT, Severity( Error ), runPureLoggingT )
 
 -- monaderror-io -----------------------
 
-import MonadError.IO.Error  ( IOError )
+import MonadError.IO.IOError  ( IOError )
 
 -- monadio-plus ------------------------
 

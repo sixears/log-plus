@@ -49,13 +49,26 @@ instance FilenameGenerator (TimeFilenameGenerator τ) (TimeFnGen τ) where
 
 ------------------------------------------------------------
 
+{-| a simple filename generator, which adds the date to the end of a filename -}
+fmtFilenameGenerator ∷ ∀ τ . (FormatTime τ,Show τ)=> 𝕊→𝕊→TimeFilenameGenerator τ
+fmtFilenameGenerator fmt_ name =
+  let formatTme  = formatTime defaultTimeLocale fmt_
+      pcDate      = __parseS__ ∘ formatTme
+      pcGen pc_ d = pc_ ◇ pcDate d
+      name_       = name
+  in  new @(TimeFilenameGenerator τ) @(𝕊,TimeFnGen τ) (name_,pcGen)
+
+------------------------------------------------------------
+
 {-| a simple time generator, which adds the date to the end of a filename -}
 dayFilenameGenerator ∷ ∀ τ . (FormatTime τ, Show τ) => TimeFilenameGenerator τ
-dayFilenameGenerator =
-  let formatDate  = formatTime defaultTimeLocale "-%Y-%m-%d"
-      pcDate      = __parseS__ ∘ formatDate
-      pcGen pc_ d = pc_ ◇ pcDate d
-      name_       = "dayFilenameGenerator"
-  in  new @(TimeFilenameGenerator τ) @(𝕊,TimeFnGen τ) (name_,pcGen)
+dayFilenameGenerator = fmtFilenameGenerator "-%Y-%m-%d" "dayFilenameGenerator"
+
+------------------------------------------------------------
+
+{-| a simple time generator, which adds the date & hour to the end of a filename
+ -}
+hourFilenameGenerator ∷ ∀ τ . (FormatTime τ, Show τ) => TimeFilenameGenerator τ
+hourFilenameGenerator=fmtFilenameGenerator "-%Y-%m-%dZ%H" "hourFilenameGenerator"
 
 -- that's all, folks! ----------------------------------------------------------

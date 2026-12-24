@@ -38,8 +38,8 @@ import Control.Lens.Review  ( re )
 
 -- monaderror-io -----------------------
 
-import MonadError           ( ж )
-import MonadError.IO.Error  ( IOError )
+import MonadError             ( ж )
+import MonadError.IO.IOError  ( IOError )
 
 -- monadio-plus ------------------------
 

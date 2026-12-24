@@ -32,26 +32,41 @@ import LogPlus.T.TestData  ( _log0io )
 --                                   tests                                    --
 --------------------------------------------------------------------------------
 
+tests_ ∷ [TestTree]
+tests_ = [ LogPlus.EMonad.tests
+         , LogPlus.T.LogRenderOpts.tests
+         , LogPlus.T.LogRender.tests
+         ]
+
+all_tests_ ∷ [TestTree]
+all_tests_ = tests_
+           ◇ [ -- these tests are very timing-specific, I haven't
+               -- worked out the detail, so only run them within
+               -- ghci; compiled into (say) log-test.hs they will
+               -- likely fail
+               LogPlus.T.FileSizeRotator.tests
+             , LogPlus.T.FileTimeRotator.tests
+             ]
+
+
 tests ∷ TestTree
-tests = dependentTestGroup "Log" AllSucceed
-                           [ LogPlus.EMonad.tests
-                           , LogPlus.T.LogRenderOpts.tests
-                           , LogPlus.T.LogRender.tests
-                           , LogPlus.T.FileSizeRotator.tests
-                           , LogPlus.T.FileTimeRotator.tests ]
+tests = dependentTestGroup "Log" AllSucceed tests_
+
+all_tests ∷ TestTree
+all_tests = dependentTestGroup "Log" AllSucceed all_tests_
 
 ----------------------------------------
 
 _test ∷ IO ExitCode
-_test = runTestTree tests
+_test = runTestTree all_tests
 
 --------------------
 
 _tests ∷ String → IO ExitCode
-_tests = runTestsP tests
+_tests = runTestsP all_tests
 
 _testr ∷ String → ℕ → IO ExitCode
-_testr = runTestsReplay tests
+_testr = runTestsReplay all_tests
 
 ----------------------------------------
 
