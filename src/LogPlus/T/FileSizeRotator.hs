@@ -8,6 +8,7 @@ import Base1T
 
 import Data.Bifunctor  ( bimap )
 import Data.List       ( sort, sortOn )
+import System.IO       ( Handle )
 
 -- base-plus ---------------------------
 
@@ -61,11 +62,12 @@ import qualified  Data.Text.IO  as  TIO
 --                     local imports                      --
 ------------------------------------------------------------
 
-import LogPlus                  ( logToFiles', warnT )
+import LogPlus                       ( logToFiles', warnT )
 
-import LogPlus.Compressor       ( Compressor, compressorMay, compressPzstd )
-import LogPlus.FileSizeRotator  ( fileSizeRotator )
-import LogPlus.MaxFiles         ( MaxFiles, maxFiles )
+import LogPlus.Compressor            ( Compressor, compressorMay,compressPzstd )
+import LogPlus.FileSizeRotator       ( fileSizeRotator )
+import LogPlus.FileSizeRotatorState  ( FileSizeRotatorState )
+import LogPlus.MaxFiles              ( MaxFiles, maxFiles )
 
 --------------------------------------------------------------------------------
 
@@ -94,6 +96,7 @@ fileSizeRotatorTests =
         let opts    = (new @_ @MaxFiles 10) & compressorMay ⊢ c
                                             & maxFileSize   ⊢ 10
                                             & maxFiles      ⊢ 3
+            rot     ∷ MonadIO μ => 𝕄 FileSizeRotatorState → ω → 𝕋 → μ (Handle,FileSizeRotatorState)
             rot     = fileSizeRotator opts (d ⫻ [relfile|logfile|])
             bopts   = BatchingOptions { flushMaxDelay = 1
                                       , blockWhenFull = 𝓣
@@ -101,7 +104,7 @@ fileSizeRotatorTests =
                                       }
 
         -- we need to turn off batching here for predictable results
-        ((),_) ← logToFiles' 𝓝 (𝓙 bopts) [] [] rot $ mapM_ (warnT @())
+        ((),_) ← logToFiles' def (𝓙 bopts) [] [] rot $ mapM_ (warnT @())
                     [ "deleted??" -- this should get rotated away into the ether
                     , "123" -- each line gets a '\n' added, so that's four bytes
                     , "456" -- +4 => 8

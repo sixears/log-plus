@@ -3,7 +3,6 @@ module LogPlus.FileSizeRotator
 where
 
 import Base1T
-import Debug.Trace  ( trace, traceShow )
 
 -- base --------------------------------
 
@@ -69,32 +68,30 @@ fileSizeRotator ∷ ∀ ω μ . MonadIO μ =>
                                          --   calculate whether to rotate)
                 → μ (Handle, FileSizeRotatorState) -- ^ new handle & state
 
-fileSizeRotator opts fn st_ _sds t = traceShow "fileSizeRotator" $ do
+fileSizeRotator opts fn st_ _sds t = do
   let st          = st_ ⧏ def
       l           = new @FileSize @Word64 (ɨ $ щ t) -- length of t
       bytes_would = (st ⊣ fileSize) + l
       -- create a new handle, return a thread reference for the compressor if
       -- used to compress the old one
       mkhandle    ∷ μ (ℍ, 𝕄 CompressorThread)
-      mkhandle    = traceShow "fileSizeRotator: mkhandle" $ do
+      mkhandle    = do
         mv_files ← fileNumberedMoves fn opts (st ⊣ 𝕙May)
         compressor_thread ← liftIO$ firstJust ⊳ forM (reverse mv_files)
                                                      (mvCompress $ opts⊣fileMode)
         let -- open a file, mode 0644, raise if it fails
             open_file ∷ MonadIO μ => AbsFile → μ ℍ
             open_file =
-              traceShow ("fileSizeRotator: mkhandle: open_file", fn, compressor_thread) $
               ж ∘ openFile @IOError NoEncoding (FileA ∘ 𝓙 $ opts ⊣ fileMode)
         ẖ ∷ ℍ ← open_file ((filenameGenerator opts) fn (𝓝∷𝕄 MaxFiles))
-        traceShow "fileSizeRotator:mkhandle:return" $ return (ẖ, compressor_thread)
+        return (ẖ, compressor_thread)
 
   -- is there a compressor currently running?
   thread_is_running ← liftIO $ case st ⊣ compressorThreadMay of
                                  𝓝   → return ThreadIsNotRunning
                                  𝓙 ŧ → threadIsRunning ŧ
   case st ⊣ 𝕙May of
-    𝓙 𝕙 → traceShow "fileSizeRotator: J h" $
-          if and [ -- no extant thread
+    𝓙 𝕙 → if and [ -- no extant thread
                    thread_is_running ≠ ThreadIsRunning
                  , -- we don't want empty files
                    (st ⊣ fileSize) ≠ 0
@@ -114,8 +111,7 @@ fileSizeRotator opts fn st_ _sds t = traceShow "fileSizeRotator" $ do
             else -- just update the bytes written
                  return (𝕙 ⊣ handle,st & fileSize ⊢ bytes_would)
 
-    𝓝   → traceShow "fileSizeRotator: N" $
-          -- no extant handle, so create one
+    𝓝   → -- no extant handle, so create one
            mkhandle ≫ \ (𝕙',ṯ) → return (𝕙' ⊣ handle, new (𝕙',l,ṯ))
 
 -- that's all, folks! ----------------------------------------------------------

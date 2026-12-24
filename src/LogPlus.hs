@@ -19,16 +19,14 @@ where
 
 import Base1T  hiding  ( toList )
 
-import Debug.Trace  ( trace, traceShow )
-
 -- base --------------------------------
 
 import qualified  Data.Foldable  as  Foldable
 
-import Control.Concurrent.MVar  ( MVar, tryReadMVar, newEmptyMVar, newMVar
+import Control.Concurrent.MVar  ( MVar, tryReadMVar, newMVar
                                 , readMVar, swapMVar )
 import Data.List.NonEmpty       ( nonEmpty )
-import Data.Maybe               ( catMaybes, isNothing )
+import Data.Maybe               ( catMaybes, fromMaybe )
 import GHC.Exts                 ( IsList( toList ) )
 import System.IO                ( Handle, hFlush, hIsTerminalDevice, stderr )
 
@@ -67,7 +65,7 @@ import qualified  Prettyprinter.Render.Text  as  RenderText
 import Prettyprinter  ( Doc
                       , LayoutOptions( LayoutOptions )
                       , PageWidth( AvailablePerLine, Unbounded )
-                      , SimpleDocStream( SEmpty )
+                      , SimpleDocStream
                       , layoutPretty, line', vsep
                       )
 
@@ -84,7 +82,7 @@ import qualified  System.Console.Terminal.Size  as  TerminalSize
 
 import Data.Text.Lazy qualified
 
-import Data.Text.IO  ( hPutStr, hPutStrLn )
+import Data.Text.IO  ( hPutStr )
 
 -- time --------------------------------
 
@@ -373,16 +371,16 @@ flusher ∷ ∀ σ ρ ψ μ . (MonadIO μ, Foldable ψ) =>
         → PageWidth
         → ψ (Doc ρ)                -- ^ messages to log
         → μ ()
-flusher hgen stvar renderT logit pw messages = traceShow "flusher" $ do
+flusher hgen stvar renderT logit pw messages = do
   let layout ∷ Foldable ψ => ψ (Doc π) → SimpleDocStream π
       layout ms = layoutPretty (LayoutOptions pw)
                                (vsep (Foldable.toList ms) ⊕ line')
       sds = layout messages
       t   = renderT sds
-  st ← traceShow "flusher: tryReadMVar" $ liftIO $ tryReadMVar stvar
-  (h,st') ← traceShow ("flusher: is st empty?", isNothing st) $ hgen st t
-  _ ← traceShow "flusher: swapMVar" $ liftIO $ swapMVar stvar st'
-  traceShow "flusher: return" $ logit h t
+  st ← liftIO $ tryReadMVar stvar
+  (h,st') ← hgen st t
+  _ ← liftIO $ swapMVar stvar st'
+  logit h t
 
 ----------------------------------------
 
@@ -395,57 +393,27 @@ withFDHandler ∷ ∀ α σ ρ μ . (MonadIO μ, MonadMask μ) =>
              → (Handle → 𝕋 → IO())     -- ^ write the text to the handle
              → PageWidth
              → BatchingOptions
-             → 𝕄 σ                     -- ^ incoming state for handle generation
+             → σ                       -- ^ incoming state for handle generation
              → (Handler μ (Doc ρ) → μ α) -- A.K.A, (Doc ρ → μ ()) → μ α
                -- ^ how to run the logging, e.g., runLoggingT++ (runs the log,
                --   does the IO)
              → μ (α,σ)
 
-withFDHandler hgen renderT logit pw bopts st handler = traceShow "withFDHandler" $ do
+withFDHandler hgen renderT logit pw bopts st handler = do
   -- even though this looks like it should happen every time through the loop;
   -- tracing it, it clearly doesn't.  I don't know why, I guess it's something
   -- to do with the construction of monadlog: but I don't seem to need to worry
   -- about the cost of creating new mvars
-  traceShow "withFDHandler: newMVar" $ return ()
-  stvar ∷ MVar σ ← liftIO $ maybe newEmptyMVar newMVar st
-  -- XXX stvar ∷ MVar σ ← liftIO $ newMVar st
-  traceShow "withFDHandler: got mvar" $ return ()
+  stvar ∷ MVar σ ← liftIO $ newMVar st
   let layout ∷ Foldable ψ => ψ (Doc π) → SimpleDocStream π
       layout ms = layoutPretty (LayoutOptions pw)
                                (vsep (Foldable.toList ms) ⊕ line')
 
       flush ∷ Foldable ψ => ψ (Doc ρ) → IO ()
-      flush ms = traceShow "withFDHandler: flush" $ flusher (\ ṡ t → hgen ṡ (layout ms) t) stvar renderT logit pw ms
+      flush ms = flusher (\ ṡ t → hgen ṡ (layout ms) t) stvar renderT logit pw ms
   a ← withBatchedHandler bopts flush handler
-  traceShow "withFDHandler: readMVar" $ return ()
   st' ← liftIO $ readMVar stvar
-  traceShow "withFDHandler: return" $ return (a,st')
-
-----------------------------------------
-
-{-| Write to an FD with given options, immediately (in thread), no batching.
-    Each log entry has a newline appended. -}
-withSimpleHandler ∷ ∀ ω α ρ μ .
-                    MonadIO μ =>
-                    (SimpleDocStream ρ → 𝕋)  -- ^ renderT
-                  → PageWidth                -- ^ pw
-                  → Handle                   -- ^ fd
-                  → (Handle → 𝕋 → IO ())     -- ^ hWrite
-                  → (LogEntry ω → 𝕄 (Doc ρ)) -- ^ entryToDoc
-                  → LoggingT (Log ω) μ α
-                  → μ α
-withSimpleHandler renderT pw fd hWrite entryToDoc = traceShow "withSimpleHandler" $
-  let hPutNewline h = hPutStrLn h ""
-      layout = layoutPretty (LayoutOptions pw)
-      renderEntry e = traceShow "renderEntry" $
-                      let go d = do let sds ∷ SimpleDocStream ρ
-                                        sds = layout d
-                                    hWrite fd (renderT sds)
-                                    hPutNewline fd
-                      in  whenJust go (entryToDoc e)
-      renderEach l = liftIO $ traceShow "renderEach" $ forM_ (toList l) renderEntry
-
-   in (flip runLoggingT) (renderEach)
+  return (a,st')
 
 ----------------------------------------
 
@@ -453,7 +421,7 @@ withSimpleHandler renderT pw fd hWrite entryToDoc = traceShow "withSimpleHandler
     The handle is created by a generator function, which may keep state.
 -}
 logToHandles' ∷ ∀ α σ ρ ω μ  . (MonadIO μ, MonadMask μ) =>
-                𝕄 σ
+                σ
               → (𝕄 σ → SimpleDocStream ρ → 𝕋 → IO (Handle, σ))
                 -- ^ handle generator
               → (SimpleDocStream ρ → 𝕋)
@@ -463,38 +431,24 @@ logToHandles' ∷ ∀ α σ ρ ω μ  . (MonadIO μ, MonadMask μ) =>
               → LoggingT (Log ω) μ α
               → μ (α,σ)
 
-logToHandles' st hgen renderT renderEntry mbopts width io = traceShow "logToHandles'" $ do
+logToHandles' st hgen renderT renderEntry mbopts width io =
   let renderIO ∷ MonadIO μ' => Handle → 𝕋 → μ' ()
       renderIO h t = liftIO $ hPutStr h t ⪼ hFlush h
-  -- XXX (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
 
-  (a,ṣṭ) ← case mbopts of
-    𝓝       → do
-      let renderDoc ∷ Log ω → 𝕄 (Doc ρ)
-          renderDoc =
-            vsep ∘ toList ⩺ nonEmpty ∘ catMaybes ∘ fmap renderEntry ∘ otoList
+      renderDoc ∷ Log ω → 𝕄 (Doc ρ)
+      renderDoc =
+        vsep ∘ toList ⩺ nonEmpty ∘ catMaybes ∘ fmap renderEntry ∘ otoList
 
-          handler ∷ Handler μ (Doc ρ) → μ α
-          handler h  = runLoggingT io (whenJust h ∘ renderDoc)
-          bopts = BatchingOptions { flushMaxDelay = 1
+      handler ∷ Handler μ (Doc ρ) → μ α
+      handler h  = runLoggingT io (whenJust h ∘ renderDoc)
+
+      def_bopts = BatchingOptions { flushMaxDelay = 1
                                   , flushMaxQueueSize = 1
                                   , blockWhenFull = 𝓣
                                   }
-      -- XXX (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
-      -- XXX (,ṡṫ) ⊳ withSimpleHandler renderT width fh renderIO renderEntry io
-      -- XXX withFDHandler hgen renderT renderIO width bopts (𝓙 ṡṫ) handler
-      withFDHandler hgen renderT renderIO width bopts st handler
-    𝓙 bopts → do
-      let renderDoc ∷ Log ω → 𝕄 (Doc ρ)
-          renderDoc =
-            vsep ∘ toList ⩺ nonEmpty ∘ catMaybes ∘ fmap renderEntry ∘ otoList
+      bopts = fromMaybe def_bopts mbopts
 
-          handler ∷ Handler μ (Doc ρ) → μ α
-          handler h  = runLoggingT io (whenJust h ∘ renderDoc)
-      -- XXX note that fh is unused!  maybe ṡṫ is uninteresting?
-      (fh,ṡṫ) ← liftIO $ hgen st SEmpty ""
-      withFDHandler hgen renderT renderIO width bopts (𝓙 ṡṫ) handler
-  return (a,ṣṭ)
+  in  withFDHandler hgen renderT renderIO width bopts st handler
 
 ----------------------------------------
 
@@ -502,6 +456,7 @@ logToHandles' st hgen renderT renderEntry mbopts width io = traceShow "logToHand
     The handle is created by a generator function, which may keep state.
 -}
 logToHandles ∷ ∀ α σ ρ ω μ  . (MonadIO μ, MonadMask μ) =>
+               σ →
                (𝕄 σ → SimpleDocStream ρ → 𝕋 → IO (Handle, σ))
                -- ^ handle generator
              → (SimpleDocStream ρ → 𝕋)
@@ -511,8 +466,8 @@ logToHandles ∷ ∀ α σ ρ ω μ  . (MonadIO μ, MonadMask μ) =>
              → LoggingT (Log ω) μ α
              → μ (α,σ)
 
-logToHandles hgen renderT renderEntry mbopts width io =
-  logToHandles' 𝓝 hgen renderT renderEntry mbopts width io
+logToHandles st hgen renderT renderEntry mbopts width io =
+  logToHandles' st hgen renderT renderEntry mbopts width io
 
 ----------------------------------------
 
@@ -527,7 +482,7 @@ staticHandle h _ _ _ = return (h,h)
 {-| write a log to a filehandle, generated at need, with given options but no
     adornments -}
 logToHandlesNoAdornments' ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ) =>
-                            𝕄 σ
+                            σ
                           → (𝕄 σ→SimpleDocStream AnsiStyle→𝕋→IO (Handle, σ))
                             -- ^ handle generator
                           → 𝕄 BatchingOptions
@@ -544,15 +499,16 @@ logToHandlesNoAdornments' st hgen bopts lro trx io =
 {-| write a log to a filehandle, generated at need, with given options but no
     adornments -}
 logToHandlesNoAdornments ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ) =>
-                           (𝕄 σ→SimpleDocStream AnsiStyle→𝕋→IO (Handle, σ))
+                           σ →
+                           (𝕄 σ → SimpleDocStream AnsiStyle → 𝕋 →IO (Handle, σ))
                            -- ^ handle generator
                          → 𝕄 BatchingOptions
                          → LogRenderOpts ω
                          → [LogTransformer ω]
                          → LoggingT (Log ω) μ α
                          → μ (α,σ)
-logToHandlesNoAdornments hgen bopts lro trx io =
-  logToHandles hgen RenderText.renderStrict
+logToHandlesNoAdornments st hgen bopts lro trx io =
+  logToHandles st hgen RenderText.renderStrict
                (renderMapLog' (lroRenderer lro) trx) bopts (lro ⊣ lroWidth) io
 
 --------------------
@@ -566,7 +522,7 @@ logToHandleNoAdornments ∷ ∀ ω α μ . (MonadIO μ, MonadMask μ) =>
                         → LoggingT (Log ω) μ α
                         → μ α
 logToHandleNoAdornments bopts lro trx h =
-  fst ⩺ logToHandlesNoAdornments (staticHandle h) bopts lro trx
+  fst ⩺ logToHandlesNoAdornments h (staticHandle h) bopts lro trx
 
 --------------------
 
@@ -583,7 +539,7 @@ logToHandleAnsi bopts lro trx h io =
       renderT     = Data.Text.Lazy.toStrict ∘ RenderTerminal.renderLazy
       renderEntry = renderMapLog' (lroRenderer lro) trx
       width       = lro ⊣ lroWidth
-  in  fst ⊳ logToHandles hgen renderT renderEntry bopts width io
+  in  fst ⊳ logToHandles h hgen renderT renderEntry bopts width io
 
 ----------------------------------------
 
@@ -638,13 +594,13 @@ logToFile cso trx =
 -- tried with AI.
 {-| run `io`, logging to rotating files -}
 logToFiles' ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ) =>
-              𝕄 σ
+              σ
             → 𝕄 BatchingOptions
-            → [LogR ω]                                               -- ^ trx
-            → [LogTransformer ω]                                     -- ^ ls
+            → [LogR ω]
+            → [LogTransformer ω]
             → (𝕄 σ → SimpleDocStream AnsiStyle → 𝕋 → IO (Handle, σ))
-              -- ^ rt (rotator)
-            → LoggingT (Log ω) μ α                                   -- ^ io
+              -- ^ file rotator
+            → LoggingT (Log ω) μ α
             → μ (α,σ)
 logToFiles' st batching_opts ls trx rt io = do
  let lro  = logRenderOpts' ls Unbounded
@@ -658,15 +614,16 @@ logToFiles' st batching_opts ls trx rt io = do
 ----------------------------------------
 
 {-| run `io`, logging to rotating files -}
-logToFiles ∷ ∀ α ω μ σ . (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ) =>
-             [LogR ω]                                               -- ^ trx
-           → [LogTransformer ω]                                     -- ^ ls
+logToFiles ∷ ∀ α ω μ σ .
+             (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ, Default σ) =>
+             [LogR ω]
+           → [LogTransformer ω]
            → (𝕄 σ → SimpleDocStream AnsiStyle → 𝕋 → IO (Handle, σ))
-             -- ^ rt (rotator)
-           → LoggingT (Log ω) μ α                                   -- ^ io
+             -- ^ file rotator
+           → LoggingT (Log ω) μ α
            → μ α
 logToFiles ls trx rt =
-  fst ⩺ logToFiles' 𝓝 (𝓙 fileBatchingOptions) ls trx rt
+  fst ⩺ logToFiles' def (𝓙 fileBatchingOptions) ls trx rt
 
 ----------------------------------------
 

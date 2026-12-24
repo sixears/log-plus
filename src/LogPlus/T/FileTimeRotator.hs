@@ -115,25 +115,25 @@ fileTimeRotatorTests =
 
         -- we need to turn off batching here for predictable results
         -- 2026-09-09
-        ((),st) ← logToFiles' 𝓝 (𝓙 bopts) [] [] (rot 252) $ mapM_ (warnT @())
+        ((),st) ← logToFiles' def (𝓙 bopts) [] [] (rot 252) $ mapM_ (warnT @())
                     [ "deleted??" -- this should get rotated away into the ether
                     ]
         -- 2026-09-10
-        ((),ṡt) ← logToFiles' (𝓙 st)(𝓙 bopts) [] [] (rot 253)$ mapM_ (warnT @())
+        ((),ṡt) ← logToFiles' st (𝓙 bopts) [] [] (rot 253)$ mapM_ (warnT @())
                     [ "123" -- 4
                     , "456" -- 8
                     , "7"   -- 10
                     , "abc" -- 14 bytes total (including newlines)
                     ]
         -- 2026-09-11
-        ((),sṫ) ← logToFiles' (𝓙 ṡt)(𝓙 bopts) [] [] (rot 254)$ mapM_ (warnT @())
+        ((),sṫ) ← logToFiles' ṡt (𝓙 bopts) [] [] (rot 254)$ mapM_ (warnT @())
                     [ "αβγδεζηθικλ" -- 12 bytes (incl. '\n') + 7 "wobble\n" == 19
                     , "μνξ"         -- 23
                     , "πρσ"         -- 27
                     , "τφχ"         -- 31
                     ]
         -- 2026-09-12
-        ((),ṡṫ) ← logToFiles' (𝓙 sṫ)(𝓙 bopts) [] [] (rot 255)$ mapM_ (warnT @())
+        ((),ṡṫ) ← logToFiles' sṫ (𝓙 bopts) [] [] (rot 255)$ mapM_ (warnT @())
                     [ "defghijkl"      -- 10 bytes (incl. '\n')
                     , "mnopqrstuvwxyz" -- 15 bytes makes 25
                     ]

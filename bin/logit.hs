@@ -1,8 +1,6 @@
 import Base1
 import Prelude  ( (^) )
 
-import Debug.Trace  ( trace, traceShow )
-
 -- base --------------------------------
 
 import System.IO  ( Handle, stdin )
@@ -146,7 +144,7 @@ parseOptions =
 {-| read a single line, return it; return `Nothing` at EOF, throw any other
     errors -}
 doOneLine ∷ ∀ ε μ . (MonadIO μ, AsIOError ε, MonadError ε μ) => Handle → μ (𝕄 𝕋)
-doOneLine h = traceShow "doOneLine" $
+doOneLine h =
   ѥ (asIOError (liftIO $ TIO.hGetLine h)) ≫ \ case
     𝓛 e | isEOFError e → return 𝓝
         | otherwise → throwError e
@@ -202,7 +200,7 @@ main = do
       logRender ∷ ∀ α σ μ . (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ, Default σ) =>
                   (𝕄 σ → SimpleDocStream AnsiStyle → 𝕋 → IO (Handle, σ))
                 → LoggingT (Log ()) μ α → μ α
-      logRender rt = fst ⩺ logToFiles' {- XXX 𝓝 -} (𝓙 def) 𝓝 log_renderers log_transformers rt
+      logRender rt = fst ⩺ logToFiles' def 𝓝 log_renderers log_transformers rt
 
       roti ∷ ∀ α μ . (MonadIO μ, MonadMask μ) => LoggingT (Log ()) μ α → μ α
       roti = case _rotateType opts of
