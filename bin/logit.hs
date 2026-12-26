@@ -8,6 +8,7 @@ import System.IO  ( Handle, stdin )
 -- base-plus ---------------------------
 
 import BasePlus.BytesParse  ( parseBytes, parseBytesHelp )
+import BasePlus.FilePerms   ( parseFilePermsE )
 import BasePlus.New         ( new )
 
 -- exceptions --------------------------
@@ -37,6 +38,7 @@ import MonadError.IO.IOErr    ( isEOFError )
 import MonadIO            ( warn )
 import MonadIO.Directory  ( mkGlobRegex )
 import MonadIO.File       ( AccessMode( ACCESS_W ), access )
+import MonadIO.FileMode   ( HasFileMode( fileMode ) )
 import MonadIO.FPath      ( pResolve )
 import MonadIO.FileSize   ( HasMaxFileSize( maxFileSize ), MaxFileSize )
 
@@ -51,6 +53,10 @@ import Options.Applicative  ( Parser
 
 import OptParsePlus  ( parseOpts )
 
+-- parsers -----------------------------
+
+import Text.Parser.Combinators  ( choice )
+
 -- prettyprinter -----------------------
 
 import Prettyprinter  ( SimpleDocStream )
@@ -64,18 +70,33 @@ import Prettyprinter.Render.Terminal  ( AnsiStyle )
 import qualified Data.Text     as  T
 import qualified Data.Text.IO  as  TIO
 
+-- time --------------------------------
+
+import Data.Time.Clock  ( UTCTime )
+
+-- unix --------------------------------
+
+import System.Posix.Types  ( CMode( CMode ), FileMode )
+
 ------------------------------------------------------------
 --                     local imports                      --
 ------------------------------------------------------------
 
-import LogPlus                  ( errT, logIO', logToFiles' )
-import LogPlus.Compressor       ( compressorMay, compressPzstd )
-import LogPlus.CompressorThread       ( HasCompressorThreadMay )
-import LogPlus.FileSizeRotator  ( fileSizeRotator )
-import LogPlus.FileTimeRotator  ( fileTimeRotator )
-import LogPlus.Log              ( Log )
-import LogPlus.MaxFiles         ( MaxFiles )
-import LogPlus.Render           ( renderWithTimestamp )
+import LogPlus                         ( errT, logIO', logToFiles' )
+import LogPlus.Compressor              ( compressorMay, compressPzstd )
+import LogPlus.CompressorThread        ( HasCompressorThreadMay )
+import LogPlus.FileSizeRotator         ( fileSizeRotator )
+import LogPlus.FileTimeRotator         ( fileTimeRotator )
+import LogPlus.FileTimeRotatorOptions  ( FileTimeRotatorOptions )
+import LogPlus.Log                     ( Log )
+import LogPlus.MaxFiles                ( MaxFiles )
+import LogPlus.Render                  ( renderWithTimestamp )
+import LogPlus.TimeFilenameGenerator   ( TimeFilenameGenerator
+                                       , dayFilenameGenerator
+                                       , hourFilenameGenerator
+                                       , minuteFilenameGenerator
+                                       , secondFilenameGenerator
+                                       )
 
 --------------------------------------------------------------------------------
 
@@ -83,10 +104,12 @@ data Compress = CompressPzstd | NoCompress
 
 data DoTimeStamp = DoTimeStamp | NoTimeStamp
 
-data RotateType = SizeRotate MaxFileSize | DayRotate
+data RotateType = SizeRotate MaxFileSize | DayRotate | HourRotate | MinuteRotate
+                | SecondRotate
 
 data Options = Options { _fn          ∷ 𝕋
                        , _compress    ∷ Compress
+                       , _perms       ∷ FileMode
                        -- XXX , _maxsz       ∷ MaxFileSize
                        , _noTimeStamp ∷ DoTimeStamp
                        , _rotateType  ∷ RotateType
@@ -99,32 +122,59 @@ instance HasMaxFileSize Options where
   maxFileSize = lens _maxsz (\ o z → o { _maxsz = z })
 -}
 
+----------
+
+instance HasFileMode Options where
+  fileMode = lens _perms (\ o p → o { _perms = p })
+
 ----------------------------------------
 
 parseOptions ∷ Parser Options
 parseOptions =
   let arg_meta = metavar "FILE" ◇ help "file to query"
-      day_rotate_fields = ю [ short 'd', long "rotate-by-day", long "day-rotate"
-                            , help "rotate log files every day" ]
+      day_rotate_fields    = ю [ short 'D', long "rotate-by-day"
+                               , long "day-rotate"
+                               , help "rotate log files every day"
+                               ]
+      hour_rotate_fields   = ю [ short 'H', long "rotate-by-hour"
+                               , long "hour-rotate"
+                               , help "rotate log files every hour"
+                               ]
+      minute_rotate_fields = ю [ short 'M', long "rotate-by-minute"
+                               , long "minute-rotate"
+                               , help "rotate log files every minute"
+                               ]
+      second_rotate_fields = ю [ short 'S', long "rotate-by-second"
+                               , long "second-rotate"
+                               , help "rotate log files every second"
+                               ]
       max_size_help     = help ("Maximum log size.  " ◇ T.unpack parseBytesHelp)
       max_size_fields   = ю [ short 's' ,long "max-size", max_size_help
                             , value (new @MaxFileSize @Word64 1_024^(2∷ℤ)) ]
       max_size_option   = option (eitherReader $ new ⊳⊳ parseBytes)
                                  max_size_fields
+      file_perm_fields  = ю [ short 'p', long "perms"
+                            , help "set perms for log files" ]
+      file_perm_option  =
+        option ((CMode ∘ fromIntegral) ⊳ eitherReader parseFilePermsE)
+               file_perm_fields
+
   in  Options ⊳ argument str arg_meta
               ⊵ flag CompressPzstd NoCompress
                      (ю [ short 'N' ,long "no-compress"
                         , help "do not compress old logs" ])
+              ⊵ file_perm_option
               -- ⊵ max_size_option -- XXX
               ⊵ flag DoTimeStamp NoTimeStamp
                      (ю [ short 't', long "no-timestamp", long "no-ts"
                         , help "do not prepend each line with a timestamp" ])
-              ⊵ ((SizeRotate ⊳ max_size_option) ∤ (flag' DayRotate day_rotate_fields))
-{-
-                     flag SizeRotate DayRotate
-                     (ю [ short 'd', long "rotate-by-day", long "day-rotate"
-                        , help "rotate log files every day" ])
--}
+              ⊵ choice [ SizeRotate ⊳ max_size_option
+                       , flag' DayRotate    day_rotate_fields
+                       , flag' HourRotate   hour_rotate_fields
+                       , flag' MinuteRotate minute_rotate_fields
+                       , flag' SecondRotate second_rotate_fields
+                       ]
+
 ------------------------------------------------------------
 
 -- XXX move these into MonadError.IO?
@@ -185,19 +235,16 @@ main = do
       log_transformers = []
       compressor = case _compress opts of CompressPzstd → 𝓙 compressPzstd
                                           NoCompress    → 𝓝
--- XXX      fsr_opts         = new (10 ∷ MaxFiles) & compressorMay ⊢ compressor
--- XXX                                             & maxFileSize ⊢ (opts ⊣ maxFileSize)
-      -- XXX check that all options are covered
-      ftr_opts         = new (fn ⊣ dirname,
-                              mkGlobRegex (toString (basename fn) ◇ "-*"))
-                           & compressorMay ⊢ compressor
-{-
-                                             & maxFileSize ⊢ (opts ⊣ maxFileSize)
-                         where compressor = case _compress opts of
-                                              CompressPzstd → 𝓙 compressPzstd
-                                              NoCompress    → 𝓝 -}
 
-      logRender ∷ ∀ α σ μ . (MonadIO μ, MonadMask μ, HasCompressorThreadMay σ, Default σ) =>
+      ftropt         ∷ TimeFilenameGenerator UTCTime
+                     → FileTimeRotatorOptions UTCTime
+      ftropt tfngen  = new (fn ⊣ dirname,
+                            mkGlobRegex (toString (basename fn) ◇ "-*"), tfngen)
+                           & compressorMay ⊢ compressor
+                           & fileMode ⊢ (opts ⊣ fileMode)
+
+      logRender ∷ ∀ α σ μ .
+                  (MonadIO μ,MonadMask μ,HasCompressorThreadMay σ,Default σ) =>
                   (𝕄 σ → SimpleDocStream AnsiStyle → 𝕋 → IO (Handle, σ))
                 → LoggingT (Log ()) μ α → μ α
       logRender rt = fst ⩺ logToFiles' def 𝓝 log_renderers log_transformers rt
@@ -211,7 +258,17 @@ main = do
                                            & maxFileSize   ⊢ max_file_size
                  in  logRender (fileSizeRotator fsr_opts fn)
                DayRotate  →
-                 logRender (fileTimeRotator ftr_opts (snd $ fn ⊣ dirfile))
+                 let ftr_opts = ftropt dayFilenameGenerator
+                 in  logRender (fileTimeRotator ftr_opts (snd $ fn ⊣ dirfile))
+               HourRotate  →
+                 let ftr_opts = ftropt hourFilenameGenerator
+                 in  logRender (fileTimeRotator ftr_opts (snd $ fn ⊣ dirfile))
+               MinuteRotate  →
+                 let ftr_opts = ftropt minuteFilenameGenerator
+                 in  logRender (fileTimeRotator ftr_opts (snd $ fn ⊣ dirfile))
+               SecondRotate  →
+                 let ftr_opts = ftropt secondFilenameGenerator
+                 in  logRender (fileTimeRotator ftr_opts (snd $ fn ⊣ dirfile))
 
   roti $ ѥ (doManyLines @IOError stdin) ≫ \ case
           𝓡 () → return ()

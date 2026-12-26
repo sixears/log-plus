@@ -1,5 +1,6 @@
 module LogPlus.TimeFilenameGenerator
-  ( TimeFilenameGenerator, TimeFnGen, dayFilenameGenerator )
+  ( TimeFilenameGenerator, TimeFnGen, dayFilenameGenerator
+  , hourFilenameGenerator, minuteFilenameGenerator, secondFilenameGenerator )
 where
 
 import Base1T
@@ -49,14 +50,16 @@ instance FilenameGenerator (TimeFilenameGenerator τ) (TimeFnGen τ) where
 
 ------------------------------------------------------------
 
-{-| a simple filename generator, which adds the date to the end of a filename -}
+{-| A simple filename generator, which adds the date to the end of a filename.
+    The first argument is a time format, suitable for `formatTime`; the second
+    is just a display value used for `Show`.
+ -}
 fmtFilenameGenerator ∷ ∀ τ . (FormatTime τ,Show τ)=> 𝕊→𝕊→TimeFilenameGenerator τ
 fmtFilenameGenerator fmt_ name =
   let formatTme  = formatTime defaultTimeLocale fmt_
       pcDate      = __parseS__ ∘ formatTme
       pcGen pc_ d = pc_ ◇ pcDate d
-      name_       = name
-  in  new @(TimeFilenameGenerator τ) @(𝕊,TimeFnGen τ) (name_,pcGen)
+  in  new @(TimeFilenameGenerator τ) @(𝕊,TimeFnGen τ) (name,pcGen)
 
 ------------------------------------------------------------
 
@@ -69,6 +72,25 @@ dayFilenameGenerator = fmtFilenameGenerator "-%Y-%m-%d" "dayFilenameGenerator"
 {-| a simple time generator, which adds the date & hour to the end of a filename
  -}
 hourFilenameGenerator ∷ ∀ τ . (FormatTime τ, Show τ) => TimeFilenameGenerator τ
-hourFilenameGenerator=fmtFilenameGenerator "-%Y-%m-%dZ%H" "hourFilenameGenerator"
+hourFilenameGenerator =
+  fmtFilenameGenerator "-%Y-%m-%dZ%H" "hourFilenameGenerator"
+
+------------------------------------------------------------
+
+{-| a simple time generator, which adds date, hour & minute to the end of a
+    filename
+ -}
+minuteFilenameGenerator ∷ ∀ τ . (FormatTime τ, Show τ) => TimeFilenameGenerator τ
+minuteFilenameGenerator =
+  fmtFilenameGenerator "-%Y-%m-%dZ%H:%M" "minuteFilenameGenerator"
+
+------------------------------------------------------------
+
+{-| a simple time generator, which adds date, hour & minute to the end of a
+    filename
+ -}
+secondFilenameGenerator ∷ ∀ τ . (FormatTime τ, Show τ) => TimeFilenameGenerator τ
+secondFilenameGenerator =
+  fmtFilenameGenerator "-%Y-%m-%dZ%H:%M:%S" "secondFilenameGenerator"
 
 -- that's all, folks! ----------------------------------------------------------

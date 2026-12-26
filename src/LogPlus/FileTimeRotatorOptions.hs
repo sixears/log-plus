@@ -129,4 +129,21 @@ instance (FormatTime τ, Show τ) => New (FileTimeRotatorOptions τ)
                                               , _ftro_dir      = dir
                                               }
 
+----------
+
+{- like `New (FileTimeRotatorOptions τ) (AbsDir,GlobPCRERegex)`; but specifying
+   a specific FilenameGenerator instance
+ -}
+instance (FormatTime τ, Show τ) =>
+    New (FileTimeRotatorOptions τ) (AbsDir,GlobPCRERegex,TimeFilenameGenerator τ)
+  where
+    new (dir,pcre,fngen) =
+      FileTimeRotatorOptions { _ftro_cmprss    = 𝓙 compressPzstd
+                             , _ftro_file_mode = 0o644
+                             , _ftro_mxfs      = new(10 ∷ Word16)
+                             , _ftro_fngen     = fngen
+                             , _ftro_glob      = pcre
+                             , _ftro_dir       = dir
+                             }
+
 -- that's all, folks! ----------------------------------------------------------

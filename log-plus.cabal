@@ -17,6 +17,7 @@ library
   exposed-modules:    LogPlus
                     , LogPlus.Compressor
                     , LogPlus.CompressorThread
+                    , LogPlus.FilenameGenerator
                     , LogPlus.FileSizeRotator
                     , LogPlus.FileSizeRotatorOptions
                     , LogPlus.FileSizeRotatorState
@@ -29,17 +30,16 @@ library
                     , LogPlus.LogRenderOpts
                     , LogPlus.MaxFiles
                     , LogPlus.Render
+                    , LogPlus.TimeFilenameGenerator
                     , T.LogPlus
   other-modules:      LogPlus.BatchingOptions
                     , LogPlus.CallStackOption
                     , LogPlus.CompressorIO
                     , LogPlus.EMonad
-                    , LogPlus.FilenameGenerator
                     , LogPlus.LogRender
                     , LogPlus.LogTransformer
                     , LogPlus.NumberedFilenameGenerator
                     , LogPlus.Paths
-                    , LogPlus.TimeFilenameGenerator
                     , LogPlus.ToDoc_
 
                     , LogPlus.T.FileSizeRotator
@@ -80,7 +80,7 @@ library
                     , tasty, tasty-hunit, terminal-size, text, text-printer
                     , time, unix
 
-                    , base-plus     >= 0.0.9.0
+                    , base-plus     >= 0.0.10.0
                     , base1t        >= 0.0.6.0
                     , fpath         >= 1.3.7.1
                     , fstat         >= 1.0.4.0
@@ -111,7 +111,8 @@ executable logit
 
                      , base1, base-plus, exceptions, fpath, logging-effect
                      , monaderror-io, monadio-plus, optparse-plus >= 1.3.4.0
-                     , prettyprinter, prettyprinter-ansi-terminal
+                     , parsers, prettyprinter, prettyprinter-ansi-terminal, time
+                     , unix
 
                      , log-plus
   default-extensions:  FlexibleContexts
