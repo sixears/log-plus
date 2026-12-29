@@ -1,3 +1,8 @@
+0.0.6.0 2026-12-29
+==================
+- add file rotation by time and/or size
+- + `logit`
+
 0.0.5.0 2026-09-06
 ==================
 - incomplete implementation of file rotation

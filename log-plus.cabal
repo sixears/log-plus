@@ -3,7 +3,7 @@ name:                log-plus
 -- PVP summary:      +-+------- breaking API changes
 --                   | | +----- non-breaking API additions
 --                   | | | +--- code changes with no API change
-version:             0.0.5.0
+version:             0.0.6.0
 synopsis:            Logging, the way I like it
 description:         Logging, the way I like it
 cabal-version:       >= 1.10
@@ -80,19 +80,19 @@ library
                     , tasty, tasty-hunit, terminal-size, text, text-printer
                     , time, unix
 
-                    , base-plus     >= 0.0.10.0
+                    , base-plus     >= 0.0.11.0
                     , base1t        >= 0.0.6.0
-                    , fpath         >= 1.3.7.1
-                    , fstat         >= 1.0.4.0
+                    , fpath         >= 1.3.9.0
+                    , fstat         >= 1.0.4.1
                     , has-callstack >= 1.0.2.0
-                    , monaderror-io >= 1.2.8.0
-                    , monadio-plus  >= 2.6.8.0
+                    , monaderror-io >= 1.3.2.0
+                    , monadio-plus  >= 2.6.9.1
                     , more-unicode  >= 0.0.27.0
                     , natural       >= 0.1.2.0
                     , parsec-plus   >= 1.1.1.44
                     , parser-plus   >= 1.0.7.29
                     , single        >= 0.0.1.0
-                    , tasty-plus    >= 1.5.4.0
+                    , tasty-plus    >= 1.5.6.0
                     , tfmt          >= 0.3.1.0
 
   hs-source-dirs:      src
@@ -107,14 +107,15 @@ executable logit
   -- add ?RTS -xt -hy to produce a usage graph
   main-is:             logit.hs
   hs-source-dirs:      bin
-  build-depends:       base, optparse-applicative, text
+  build-depends:       base, base-unicode-symbols, exceptions, lens
+                     , logging-effect, optparse-applicative, text, parsers
+                     , prettyprinter, prettyprinter-ansi-terminal, time, unix
 
-                     , base1, base-plus, exceptions, fpath, logging-effect
-                     , monaderror-io, monadio-plus, optparse-plus >= 1.3.4.0
-                     , parsers, prettyprinter, prettyprinter-ansi-terminal, time
-                     , unix
+                     , base1, base-plus, fpath, monaderror-io, monadio-plus
+                     , optparse-plus >= 1.3.4.0, parsec-plus
 
                      , log-plus
+
   default-extensions:  FlexibleContexts
                      , LambdaCase
                      , NoImplicitPrelude

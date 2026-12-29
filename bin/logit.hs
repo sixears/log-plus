@@ -8,8 +8,13 @@ import System.IO  ( Handle, stdin )
 -- base-plus ---------------------------
 
 import BasePlus.BytesParse  ( parseBytes, parseBytesHelp )
-import BasePlus.FilePerms   ( parseFilePermsE )
+import BasePlus.FilePerms   ( filePermsHelpDoc, parseFilePermsE, permLSTxt )
 import BasePlus.New         ( new )
+import BasePlus.Word16      ( word16 )
+
+-- base-unicode-symbols ----------------
+
+import Prelude.Unicode  ( (×) )
 
 -- exceptions --------------------------
 
@@ -23,13 +28,19 @@ import FPath.Dirname           ( dirname )
 import FPath.Error.FPathError  ( FPathIOError )
 import FPath.FileLike          ( dirfile )
 
+-- lens --------------------------------
+
+import Control.Lens.Getter  ( view )
+import Control.Lens.Iso     ( from )
+import Control.Lens.Wrapped ( _Wrapped' )
+
 -- logging-effect ----------------------
 
 import Control.Monad.Log  ( LoggingT, MonadLog, Severity( Informational ) )
 
 -- monaderror-io -----------------------
 
-import MonadError.IO.Error    ( ioError )
+import MonadError.IO.Error    ( ԙ, ioError )
 import MonadError.IO.IOError  ( IOError )
 import MonadError.IO.IOErr    ( isEOFError )
 
@@ -40,18 +51,24 @@ import MonadIO.Directory  ( mkGlobRegex )
 import MonadIO.File       ( AccessMode( ACCESS_W ), access )
 import MonadIO.FileMode   ( HasFileMode( fileMode ) )
 import MonadIO.FPath      ( pResolve )
-import MonadIO.FileSize   ( HasMaxFileSize( maxFileSize ), MaxFileSize )
+import MonadIO.FileSize   ( HasFileSize( fileSizeWord64 )
+                          , HasMaxFileSize( maxFileSize ), MaxFileSize )
 
 -- optparse-applicative ----------------
 
 import Options.Applicative  ( Parser
-                            , argument, eitherReader, flag, flag', help, helper
-                            , long, metavar, option, progDesc, short, str, value
+                            , argument, eitherReader, flag, flag', help, helpDoc
+                            , helper, long, metavar, option, progDesc, short
+                            , showDefaultWith, str, value
                             )
 
 -- optparse-plus -----------------------
 
-import OptParsePlus  ( parseOpts )
+import OptParsePlus  ( parsecReadM, parseOpts )
+
+-- parsec-plus -------------------------
+
+import ParsecPlus  ( parseNonNegIntegral )
 
 -- parsers -----------------------------
 
@@ -59,7 +76,7 @@ import Text.Parser.Combinators  ( choice )
 
 -- prettyprinter -----------------------
 
-import Prettyprinter  ( SimpleDocStream )
+import Prettyprinter  ( SimpleDocStream, vsep )
 
 -- prettyprinter-ansi-terminal ---------
 
@@ -89,7 +106,8 @@ import LogPlus.FileSizeRotator         ( fileSizeRotator )
 import LogPlus.FileTimeRotator         ( fileTimeRotator )
 import LogPlus.FileTimeRotatorOptions  ( FileTimeRotatorOptions )
 import LogPlus.Log                     ( Log )
-import LogPlus.MaxFiles                ( MaxFiles )
+import LogPlus.MaxFiles                ( HasMaxFiles( maxFiles, maxFiles16 )
+                                       , MaxFiles )
 import LogPlus.Render                  ( renderWithTimestamp )
 import LogPlus.TimeFilenameGenerator   ( TimeFilenameGenerator
                                        , dayFilenameGenerator
@@ -104,34 +122,59 @@ data Compress = CompressPzstd | NoCompress
 
 data DoTimeStamp = DoTimeStamp | NoTimeStamp
 
-data RotateType = SizeRotate MaxFileSize | DayRotate | HourRotate | MinuteRotate
-                | SecondRotate
+data RotateType = DayRotate | HourRotate | MinuteRotate | SecondRotate
+                | SizeRotate MaxFileSize
 
 data Options = Options { _fn          ∷ 𝕋
                        , _compress    ∷ Compress
                        , _perms       ∷ FileMode
-                       -- XXX , _maxsz       ∷ MaxFileSize
+                       , _maxFiles    ∷ MaxFiles
                        , _noTimeStamp ∷ DoTimeStamp
                        , _rotateType  ∷ RotateType
                        }
 
 ----------
 
-{- XXX
-instance HasMaxFileSize Options where
-  maxFileSize = lens _maxsz (\ o z → o { _maxsz = z })
--}
+instance HasFileMode Options where
+  fileMode = lens _perms (\ o p → o { _perms = p })
 
 ----------
 
-instance HasFileMode Options where
-  fileMode = lens _perms (\ o p → o { _perms = p })
+instance HasMaxFiles Options where
+  maxFiles = lens _maxFiles (\ o f → o { _maxFiles = f })
 
 ----------------------------------------
 
 parseOptions ∷ Parser Options
 parseOptions =
   let arg_meta = metavar "FILE" ◇ help "file to query"
+
+      file_perm_fields  =
+        let default_view = T.unpack ∘ permLSTxt ∘ fromIntegral ∘ view _Wrapped'
+        in  ю [ short 'p', long "perms", metavar "PERMS", value (CMode 0o0644)
+              , helpDoc (𝓙 $ vsep [ filePermsHelpDoc, "", "" ])
+              , showDefaultWith default_view
+              ]
+      file_perm_option  =
+        option ((CMode ∘ fromIntegral) ⊳ eitherReader parseFilePermsE)
+               file_perm_fields
+
+      max_files_option  =
+        option ((view $ from word16) ⊳ parsecReadM "-f" parseNonNegIntegral) $
+          ю [ short 'f', long "max-files", metavar "MAX-FILES", value 10
+            , help "number of log files to keep"
+            , showDefaultWith ([fmt|%d|] ∘ view maxFiles16)
+            ]
+
+      max_size_help     = help ("Maximum log size.  " ◇ T.unpack parseBytesHelp)
+      max_size_fields   = ю [ short 's' ,long "max-size", max_size_help
+                            , metavar "MAX-FILE-SIZE"
+                            , value (new @MaxFileSize @Word64 (100×1_024^(2∷ℤ)))
+                            , showDefaultWith ([fmt|%Y|] ∘ view fileSizeWord64)
+                            ]
+      max_size_option   = option (eitherReader $ new ⊳⊳ parseBytes)
+                                 max_size_fields
+
       day_rotate_fields    = ю [ short 'D', long "rotate-by-day"
                                , long "day-rotate"
                                , help "rotate log files every day"
@@ -148,23 +191,13 @@ parseOptions =
                                , long "second-rotate"
                                , help "rotate log files every second"
                                ]
-      max_size_help     = help ("Maximum log size.  " ◇ T.unpack parseBytesHelp)
-      max_size_fields   = ю [ short 's' ,long "max-size", max_size_help
-                            , value (new @MaxFileSize @Word64 1_024^(2∷ℤ)) ]
-      max_size_option   = option (eitherReader $ new ⊳⊳ parseBytes)
-                                 max_size_fields
-      file_perm_fields  = ю [ short 'p', long "perms"
-                            , help "set perms for log files" ]
-      file_perm_option  =
-        option ((CMode ∘ fromIntegral) ⊳ eitherReader parseFilePermsE)
-               file_perm_fields
 
   in  Options ⊳ argument str arg_meta
               ⊵ flag CompressPzstd NoCompress
                      (ю [ short 'N' ,long "no-compress"
                         , help "do not compress old logs" ])
               ⊵ file_perm_option
-              -- ⊵ max_size_option -- XXX
+              ⊵ max_files_option
               ⊵ flag DoTimeStamp NoTimeStamp
                      (ю [ short 't', long "no-timestamp", long "no-ts"
                         , help "do not prepend each line with a timestamp" ])
@@ -174,20 +207,6 @@ parseOptions =
                        , flag' MinuteRotate minute_rotate_fields
                        , flag' SecondRotate second_rotate_fields
                        ]
-
-------------------------------------------------------------
-
--- XXX move these into MonadError.IO?
-{-| throw an ε into IO as a user error -}
-ԙ ∷ ∀ ε α μ . (MonadIO μ, Printable ε) ⇒ ExceptT ε μ α → μ α
-ԙ f = ѥ f ≫ \ case
-         𝓛 e → ioError (userE $ toString e)
-         𝓡 r → return r
-
---------------------
-
-я ∷ ∀ α μ . (MonadIO μ) ⇒ ExceptT FPathIOError μ α → μ α
-я = ԙ
 
 -- main ----------------------------------------------------
 
@@ -212,11 +231,8 @@ doManyLines h = let go l = logIO' Informational l ⪼ doManyLines h
 
 main ∷ IO ()
 main = do
-  -- XXX add option to log time + format
-  -- We can't use stdmain here, as stdmain is dependent on log-plus
   opts ← parseOpts (progDesc "write to logs") (parseOptions ⊴ helper)
-  -- XXX resolve local filenames
-  -- cwd ∷ AbsDir ← getCwd_
+  let я = ԙ @FPathIOError
   fn ← я (pResolve @AbsFile $ _fn opts) ≫ \ fn →
          я (access ACCESS_W fn) ≫ \ case
            𝓝   → let dn = fn ⊣ dirname
@@ -240,8 +256,9 @@ main = do
                      → FileTimeRotatorOptions UTCTime
       ftropt tfngen  = new (fn ⊣ dirname,
                             mkGlobRegex (toString (basename fn) ◇ "-*"), tfngen)
-                           & compressorMay ⊢ compressor
-                           & fileMode ⊢ (opts ⊣ fileMode)
+                         & compressorMay ⊢ compressor
+                         & fileMode ⊢ (opts ⊣ fileMode)
+                         & maxFiles ⊢ (opts ⊣ maxFiles)
 
       logRender ∷ ∀ α σ μ .
                   (MonadIO μ,MonadMask μ,HasCompressorThreadMay σ,Default σ) =>
@@ -252,10 +269,9 @@ main = do
       roti ∷ ∀ α μ . (MonadIO μ, MonadMask μ) => LoggingT (Log ()) μ α → μ α
       roti = case _rotateType opts of
                SizeRotate max_file_size →
-                 -- XXX check that all options are covered
                  let fsr_opts =
-                       new (10 ∷ MaxFiles) & compressorMay ⊢ compressor
-                                           & maxFileSize   ⊢ max_file_size
+                       new (opts ⊣ maxFiles) & compressorMay ⊢ compressor
+                                             & maxFileSize   ⊢ max_file_size
                  in  logRender (fileSizeRotator fsr_opts fn)
                DayRotate  →
                  let ftr_opts = ftropt dayFilenameGenerator
