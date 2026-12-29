@@ -1,3 +1,9 @@
+1.0.0.0 2026-12-29
+==================
+- export LogPlus.CallStackOption, LogPlus.ToDoc_
+- increment major number as I moved, e.g., Log -> LogPlus (shoulda done this
+  before)
+
 0.0.6.0 2026-12-29
 ==================
 - add file rotation by time and/or size

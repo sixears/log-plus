@@ -3,7 +3,7 @@ name:                log-plus
 -- PVP summary:      +-+------- breaking API changes
 --                   | | +----- non-breaking API additions
 --                   | | | +--- code changes with no API change
-version:             0.0.6.0
+version:             1.0.0.0
 synopsis:            Logging, the way I like it
 description:         Logging, the way I like it
 cabal-version:       >= 1.10
@@ -15,6 +15,7 @@ build-type:          Simple
 library
   ghc-options:        -O2 -W -Wall -fhelpful-errors
   exposed-modules:    LogPlus
+                    , LogPlus.CallStackOption
                     , LogPlus.Compressor
                     , LogPlus.CompressorThread
                     , LogPlus.FilenameGenerator
@@ -31,16 +32,15 @@ library
                     , LogPlus.MaxFiles
                     , LogPlus.Render
                     , LogPlus.TimeFilenameGenerator
+                    , LogPlus.ToDoc_
                     , T.LogPlus
   other-modules:      LogPlus.BatchingOptions
-                    , LogPlus.CallStackOption
                     , LogPlus.CompressorIO
                     , LogPlus.EMonad
                     , LogPlus.LogRender
                     , LogPlus.LogTransformer
                     , LogPlus.NumberedFilenameGenerator
                     , LogPlus.Paths
-                    , LogPlus.ToDoc_
 
                     , LogPlus.T.FileSizeRotator
                     , LogPlus.T.FileTimeRotator
